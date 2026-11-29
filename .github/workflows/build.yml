@@ -1,8 +1,5 @@
 name: Build LYR APK
 
-# Run it by hand: Actions tab -> "Build LYR APK" -> Run workflow.
-# Your repo only needs lyr-patch.zip (or the unzipped lyr-patch folder) plus this file.
-# The workflow downloads ArchiveTune itself, applies the patch, and builds the APK.
 on:
   workflow_dispatch:
     inputs:
@@ -14,7 +11,7 @@ on:
           - debug
         default: release
       at_ref:
-        description: "ArchiveTune version to build. The default is the version the patch was tested against. Type 'main' for the newest."
+        description: "ArchiveTune commit/branch to build against. Default is tested; use 'main' for latest."
         type: string
         default: "210a0f430f50981cde5dda262804e7cb3a2939f1"
 
@@ -26,46 +23,49 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      # 1) your repo (holds the patch)
-      - name: Checkout this repo (the patch)
-        uses: actions/checkout@v7
+      - name: Checkout LYR-lite repo
+        uses: actions/checkout@v4
         with:
           path: patch-repo
 
-      # 2) the real ArchiveTune source (the patch edits it)
       - name: Checkout ArchiveTune
-        uses: actions/checkout@v7
+        uses: actions/checkout@v4
         with:
           repository: rukamori/ArchiveTune
           ref: ${{ inputs.at_ref }}
           path: at
           submodules: true
 
-      - name: Unpack lyr-patch.zip (if you uploaded it as a zip)
+      - name: Unpack lyr-patch.zip
         run: |
           cd patch-repo
           if [ -f lyr-patch.zip ]; then unzip -o -q lyr-patch.zip; fi
           test -f lyr-patch/apply_lyr_patch.py
 
-      - name: Add the LYR bridge + lite mode to ArchiveTune
+      - name: Apply LYR Lite YouTube Music Reader + Bridge patch
         working-directory: at
         run: python3 ../patch-repo/lyr-patch/apply_lyr_patch.py
 
-      - name: Set up JDK
-        uses: actions/setup-java@v6
+      - name: Generate translation credits if present
+        working-directory: at
+        run: |
+          if [ -f scripts/generate_translation_contributors.py ]; then
+            python3 scripts/generate_translation_contributors.py || true
+          fi
+
+      - name: Set up JDK 27
+        uses: actions/setup-java@v4
         with:
           java-version: '27'
           distribution: 'temurin'
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@v4
         with:
           cache-cleanup: on-success
           build-root-directory: at
 
-      # Release builds must be signed to install. This makes a throwaway key for this run.
-      # (A new key every run means: uninstall the previous LYR build before installing a new one.)
-      - name: Make a signing key (release only)
+      - name: Make signing key (release only)
         if: ${{ inputs.variant == 'release' }}
         run: |
           mkdir -p at/app/keystore
@@ -73,7 +73,7 @@ jobs:
             -storepass lyrlite123 -keypass lyrlite123 -alias lyr \
             -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=LYR Lite"
 
-      - name: Build the release APK (lite)
+      - name: Build Release APK (lite)
         if: ${{ inputs.variant == 'release' }}
         working-directory: at
         env:
@@ -84,22 +84,22 @@ jobs:
           chmod +x gradlew
           ./gradlew --console=plain assembleGmsMobileUniversalRelease
 
-      - name: Build the debug APK
+      - name: Build Debug APK
         if: ${{ inputs.variant == 'debug' }}
         working-directory: at
         run: |
           chmod +x gradlew
           ./gradlew --console=plain assembleGmsMobileUniversalDebug
 
-      - name: Collect the APK
+      - name: Collect APK
         run: |
           mkdir -p out
           find at/app/build/outputs/apk -name '*.apk' -exec cp {} out/ \;
           ls -la out
 
-      - name: Upload the APK
+      - name: Upload LYR Lite APK
         uses: actions/upload-artifact@v4
         with:
-          name: LYR-ArchiveTune-apk
+          name: LYR-Lite-YT-Music-APK
           path: out/*.apk
           if-no-files-found: error
