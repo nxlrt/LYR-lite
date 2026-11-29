@@ -94,7 +94,12 @@ jobs:
       - name: Collect APK
         run: |
           mkdir -p out
-          find at/app/build/outputs/apk -name '*.apk' -exec cp {} out/ \;
+          APK_FILE=$(find "at/app/build/outputs/apk/gmsMobileUniversal/${{ inputs.variant }}" -maxdepth 2 -type f -name '*.apk' ! -name '*-unsigned.apk' | head -n 1)
+          if [ -z "$APK_FILE" ]; then
+            APK_FILE=$(find at/app/build/outputs/apk -type f -name '*.apk' ! -name '*-unsigned.apk' | head -n 1)
+          fi
+          test -n "$APK_FILE"
+          cp "$APK_FILE" "out/LYR-Lite-YT-Music-${{ inputs.variant }}.apk"
           ls -la out
 
       - name: Upload LYR Lite APK
