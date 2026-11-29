@@ -1,24 +1,54 @@
-name: Build APK
+name: Build LYR APK
+
+# Run it by hand: Actions tab -> "Build LYR APK" -> Run workflow.
 on:
   workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-      - run: unzip -q LYR-Lite.zip
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
         with:
-          distribution: temurin
-          java-version: 17
-      - name: Accept Android licenses
-        run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
-      - uses: gradle/actions/setup-gradle@v4
+          submodules: true
+
+      - name: Unpack lyr-patch.zip (if you uploaded it as a zip)
+        run: |
+          if [ -f lyr-patch.zip ]; then unzip -o -q lyr-patch.zip; fi
+          test -f lyr-patch/apply_lyr_patch.py
+
+      - name: Add the LYR bridge to ArchiveTune
+        run: python3 lyr-patch/apply_lyr_patch.py
+
+      - name: Set up JDK
+        uses: actions/setup-java@v6
         with:
-          gradle-version: 8.9
-      - run: gradle assembleRelease --no-daemon
-        working-directory: LYR-Lite
-      - uses: actions/upload-artifact@v4
+          java-version: '27'
+          distribution: 'temurin'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
         with:
-          name: LYR-Lite-apk
-          path: LYR-Lite/app/build/outputs/apk/release/*.apk
+          cache-cleanup: on-success
+
+      - name: Build the debug APK (installable, no signing keys needed)
+        run: |
+          chmod +x gradlew
+          ./gradlew --console=plain assembleGmsMobileUniversalDebug
+
+      - name: Collect the APK
+        run: |
+          mkdir -p out
+          find app/build/outputs/apk -name '*.apk' -exec cp {} out/ \;
+          ls -la out
+
+      - name: Upload the APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: LYR-ArchiveTune-apk
+          path: out/*.apk
+          if-no-files-found: error
