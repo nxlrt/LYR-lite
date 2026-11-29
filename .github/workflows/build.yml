@@ -1,8 +1,22 @@
 name: Build LYR APK
 
 # Run it by hand: Actions tab -> "Build LYR APK" -> Run workflow.
+# Your repo only needs lyr-patch.zip (or the unzipped lyr-patch folder) plus this file.
+# The workflow downloads ArchiveTune itself, applies the patch, and builds the APK.
 on:
   workflow_dispatch:
+    inputs:
+      variant:
+        description: "release = lite build (smaller, shrunk, lower RAM). debug = faster to build, heavier."
+        type: choice
+        options:
+          - release
+          - debug
+        default: release
+      at_ref:
+        description: "ArchiveTune version to build. The default is the version the patch was tested against. Type 'main' for the newest."
+        type: string
+        default: "210a0f430f50981cde5dda262804e7cb3a2939f1"
 
 permissions:
   contents: read
@@ -10,19 +24,32 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v7
+      # 1) your repo (holds the patch)
+      - name: Checkout this repo (the patch)
+        uses: actions/checkout@v7
         with:
+          path: patch-repo
+
+      # 2) the real ArchiveTune source (the patch edits it)
+      - name: Checkout ArchiveTune
+        uses: actions/checkout@v7
+        with:
+          repository: rukamori/ArchiveTune
+          ref: ${{ inputs.at_ref }}
+          path: at
           submodules: true
 
       - name: Unpack lyr-patch.zip (if you uploaded it as a zip)
         run: |
+          cd patch-repo
           if [ -f lyr-patch.zip ]; then unzip -o -q lyr-patch.zip; fi
           test -f lyr-patch/apply_lyr_patch.py
 
-      - name: Add the LYR bridge to ArchiveTune
-        run: python3 lyr-patch/apply_lyr_patch.py
+      - name: Add the LYR bridge + lite mode to ArchiveTune
+        working-directory: at
+        run: python3 ../patch-repo/lyr-patch/apply_lyr_patch.py
 
       - name: Set up JDK
         uses: actions/setup-java@v6
@@ -34,8 +61,32 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           cache-cleanup: on-success
+          build-root-directory: at
 
-      - name: Build the debug APK (installable, no signing keys needed)
+      # Release builds must be signed to install. This makes a throwaway key for this run.
+      # (A new key every run means: uninstall the previous LYR build before installing a new one.)
+      - name: Make a signing key (release only)
+        if: ${{ inputs.variant == 'release' }}
+        run: |
+          mkdir -p at/app/keystore
+          keytool -genkeypair -keystore at/app/keystore/release.keystore \
+            -storepass lyrlite123 -keypass lyrlite123 -alias lyr \
+            -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=LYR Lite"
+
+      - name: Build the release APK (lite)
+        if: ${{ inputs.variant == 'release' }}
+        working-directory: at
+        env:
+          STORE_PASSWORD: lyrlite123
+          KEY_ALIAS: lyr
+          KEY_PASSWORD: lyrlite123
+        run: |
+          chmod +x gradlew
+          ./gradlew --console=plain assembleGmsMobileUniversalRelease
+
+      - name: Build the debug APK
+        if: ${{ inputs.variant == 'debug' }}
+        working-directory: at
         run: |
           chmod +x gradlew
           ./gradlew --console=plain assembleGmsMobileUniversalDebug
@@ -43,7 +94,7 @@ jobs:
       - name: Collect the APK
         run: |
           mkdir -p out
-          find app/build/outputs/apk -name '*.apk' -exec cp {} out/ \;
+          find at/app/build/outputs/apk -name '*.apk' -exec cp {} out/ \;
           ls -la out
 
       - name: Upload the APK
